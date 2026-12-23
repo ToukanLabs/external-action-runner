@@ -27,7 +27,7 @@ jobs:
         with:
           repository: ToukanLabs/OpenImage
           ref: ${{ github.event.client_payload.merge_sha }}
-          token: ${{ secrets.OPENIMAGE_CI_TOKEN }}
+          token: ${{ secrets.OPENIMAGE_READ_TOKEN }}
           persist-credentials: false
       - uses: ./.github/actions/lint
 
@@ -41,7 +41,7 @@ jobs:
         with:
           repository: ToukanLabs/OpenImage
           ref: ${{ github.event.client_payload.merge_sha }}
-          token: ${{ secrets.OPENIMAGE_CI_TOKEN }}
+          token: ${{ secrets.OPENIMAGE_READ_TOKEN }}
           persist-credentials: false
       - uses: ./.github/actions/unit-tests
 
@@ -58,7 +58,7 @@ jobs:
         with:
           repository: ToukanLabs/OpenImage
           ref: ${{ github.event.client_payload.head_sha }}
-          token: ${{ secrets.OPENIMAGE_CI_TOKEN }}
+          token: ${{ secrets.OPENIMAGE_READ_TOKEN }}
           persist-credentials: false
       - uses: ./.github/actions/e2e
         with:
@@ -69,9 +69,14 @@ jobs:
           branch: ${{ github.event.client_payload.branch }}
           title: ${{ github.event.client_payload.title }}
           author: ${{ github.event.client_payload.author }}
-      - name: Cancel the Currents run if this workflow is cancelled
-        if: cancelled()
-        uses: currents-dev/cancel-run-gh-action@e9c38856258593e7212c684b994a96c5f5ec481f # v1
+
+  e2e-cancel:
+    name: Cancel the Currents run
+    if: always() && needs.e2e.result == 'cancelled'
+    needs: e2e
+    runs-on: ubuntu-latest
+    steps:
+      - uses: currents-dev/cancel-run-gh-action@e9c38856258593e7212c684b994a96c5f5ec481f # v1
         with:
           api-token: ${{ secrets.CURRENTS_API_KEY }}
           github-run-id: ${{ github.run_id }}
@@ -87,7 +92,7 @@ jobs:
     steps:
       - name: Post the commit status
         env:
-          GH_TOKEN: ${{ secrets.OPENIMAGE_CI_TOKEN }}
+          GH_TOKEN: ${{ secrets.OPENIMAGE_STATUS_TOKEN }}
           CONTEXT: Lint, static analysis & traceability
           RESULT: ${{ needs.lint.result }}
           STATE: ${{ needs.lint.result == 'success' && 'success' || needs.lint.result == 'cancelled' && 'error' || 'failure' }}
@@ -101,7 +106,7 @@ jobs:
     steps:
       - name: Post the commit status
         env:
-          GH_TOKEN: ${{ secrets.OPENIMAGE_CI_TOKEN }}
+          GH_TOKEN: ${{ secrets.OPENIMAGE_STATUS_TOKEN }}
           CONTEXT: PHPUnit + Vitest
           RESULT: ${{ needs.unit-tests.result }}
           STATE: ${{ needs.unit-tests.result == 'success' && 'success' || needs.unit-tests.result == 'cancelled' && 'error' || 'failure' }}
@@ -115,7 +120,7 @@ jobs:
     steps:
       - name: Post the commit status
         env:
-          GH_TOKEN: ${{ secrets.OPENIMAGE_CI_TOKEN }}
+          GH_TOKEN: ${{ secrets.OPENIMAGE_STATUS_TOKEN }}
           CONTEXT: E2E result
           RESULT: ${{ needs.e2e.result }}
           STATE: ${{ needs.e2e.result == 'success' && 'success' || needs.e2e.result == 'cancelled' && 'error' || 'failure' }}
