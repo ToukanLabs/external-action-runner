@@ -1,0 +1,122 @@
+name: OpenImage CI
+
+# The test steps are composite actions in ToukanLabs/OpenImage, and each result goes back as a commit status.
+on:
+  repository_dispatch:
+    types: [openimage_ci]
+
+run-name: OpenImage - PR ${{ github.event.client_payload.pull_request }} - ${{ github.event.client_payload.head_sha }}
+
+permissions: {}
+
+concurrency:
+  group: openimage-ci-${{ github.event.client_payload.pull_request }}
+  cancel-in-progress: true
+
+env:
+  HEAD_SHA: ${{ github.event.client_payload.head_sha }}
+  RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+
+jobs:
+  lint:
+    name: Lint, static analysis & traceability
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
+        with:
+          repository: ToukanLabs/OpenImage
+          ref: ${{ github.event.client_payload.merge_sha }}
+          token: ${{ secrets.OPENIMAGE_CI_TOKEN }}
+          persist-credentials: false
+      - uses: ./.github/actions/lint
+
+  unit-tests:
+    name: PHPUnit + Vitest
+    # Pinned to the Ubuntu release of the server image, because the tests run the same system tools.
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
+        with:
+          repository: ToukanLabs/OpenImage
+          ref: ${{ github.event.client_payload.merge_sha }}
+          token: ${{ secrets.OPENIMAGE_CI_TOKEN }}
+          persist-credentials: false
+      - uses: ./.github/actions/unit-tests
+
+  e2e:
+    name: Playwright E2E (runner ${{ matrix.runner }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [1, 2]
+    steps:
+      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
+        with:
+          repository: ToukanLabs/OpenImage
+          ref: ${{ github.event.client_payload.head_sha }}
+          token: ${{ secrets.OPENIMAGE_CI_TOKEN }}
+          persist-credentials: false
+      - uses: ./.github/actions/e2e
+        with:
+          currents-project-id: ${{ secrets.CURRENTS_PROJECT_ID_OI }}
+          currents-record-key: ${{ secrets.CURRENTS_RECORD_KEY }}
+          build-id: ${{ github.run_id }}-${{ github.run_attempt }}
+          head-sha: ${{ github.event.client_payload.head_sha }}
+          branch: ${{ github.event.client_payload.branch }}
+          title: ${{ github.event.client_payload.title }}
+          author: ${{ github.event.client_payload.author }}
+      - name: Cancel the Currents run if this workflow is cancelled
+        if: cancelled()
+        uses: currents-dev/cancel-run-gh-action@e9c38856258593e7212c684b994a96c5f5ec481f # v1
+        with:
+          api-token: ${{ secrets.CURRENTS_API_KEY }}
+          github-run-id: ${{ github.run_id }}
+          github-run-attempt: ${{ github.run_attempt }}
+          ci-build-id: ${{ github.run_id }}-${{ github.run_attempt }}
+          project-id: ${{ secrets.CURRENTS_PROJECT_ID_OI }}
+
+  lint-result:
+    name: Report lint
+    if: always()
+    needs: lint
+    runs-on: ubuntu-latest
+    steps:
+      - name: Post the commit status
+        env:
+          GH_TOKEN: ${{ secrets.OPENIMAGE_CI_TOKEN }}
+          CONTEXT: Lint, static analysis & traceability
+          RESULT: ${{ needs.lint.result }}
+          STATE: ${{ needs.lint.result == 'success' && 'success' || needs.lint.result == 'cancelled' && 'error' || 'failure' }}
+        run: gh api "repos/ToukanLabs/OpenImage/statuses/$HEAD_SHA" -f state="$STATE" -f context="$CONTEXT" -f description="$RESULT" -f target_url="$RUN_URL"
+
+  unit-tests-result:
+    name: Report unit tests
+    if: always()
+    needs: unit-tests
+    runs-on: ubuntu-latest
+    steps:
+      - name: Post the commit status
+        env:
+          GH_TOKEN: ${{ secrets.OPENIMAGE_CI_TOKEN }}
+          CONTEXT: PHPUnit + Vitest
+          RESULT: ${{ needs.unit-tests.result }}
+          STATE: ${{ needs.unit-tests.result == 'success' && 'success' || needs.unit-tests.result == 'cancelled' && 'error' || 'failure' }}
+        run: gh api "repos/ToukanLabs/OpenImage/statuses/$HEAD_SHA" -f state="$STATE" -f context="$CONTEXT" -f description="$RESULT" -f target_url="$RUN_URL"
+
+  e2e-result:
+    name: Report E2E
+    if: always()
+    needs: e2e
+    runs-on: ubuntu-latest
+    steps:
+      - name: Post the commit status
+        env:
+          GH_TOKEN: ${{ secrets.OPENIMAGE_CI_TOKEN }}
+          CONTEXT: E2E result
+          RESULT: ${{ needs.e2e.result }}
+          STATE: ${{ needs.e2e.result == 'success' && 'success' || needs.e2e.result == 'cancelled' && 'error' || 'failure' }}
+        run: gh api "repos/ToukanLabs/OpenImage/statuses/$HEAD_SHA" -f state="$STATE" -f context="$CONTEXT" -f description="$RESULT" -f target_url="$RUN_URL"
